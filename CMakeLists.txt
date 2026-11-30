@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
-project(JumpingClock VERSION 0.1.1 LANGUAGES CXX RC)
+project(JumpingClock VERSION 0.1.2 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
@@ -25,7 +25,7 @@ add_executable(JumpingClock WIN32
     src/JumpingClock.rc
 )
 set_source_files_properties(src/JumpingClock.rc PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/JumpingClock.manifest"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/JumpingClock.manifest;${CMAKE_CURRENT_SOURCE_DIR}/src/JumpingClock.ico"
 )
 target_link_options(JumpingClock PRIVATE /MANIFEST:NO)
 target_link_libraries(JumpingClock PRIVATE JumpingClockCore user32 gdi32 shell32 comctl32)

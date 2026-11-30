@@ -1,6 +1,7 @@
 #include "probe.h"
 #include "clock_data.h"
 #include "settings_dialog.h"
+#include "resources.h"
 
 #include <shellapi.h>
 #include <windowsx.h>
@@ -251,6 +252,7 @@ private:
         wc.hInstance = instance_;
         wc.lpfnWndProc = procedure;
         wc.lpszClassName = name;
+        wc.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(IDI_JUMPINGCLOCK));
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         return RegisterClassW(&wc) != 0;
     }
@@ -359,14 +361,18 @@ private:
         auto data = TrayData();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = trayMessage;
-        data.hIcon = MakeTrayIcon(trayState_);
-        const bool customIcon = data.hIcon != nullptr;
+        if (trayState_ != ProbeState::disabled) data.hIcon = MakeTrayIcon(trayState_);
+        if (!data.hIcon) {
+            data.hIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_JUMPINGCLOCK),
+                IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+        }
+        const bool ownsIcon = data.hIcon != nullptr;
         if (!data.hIcon) data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         std::wstring text = L"JumpingClock";
         if (trayState_ != ProbeState::disabled) text += std::wstring(L" · ") + ProbeStateText(trayState_);
         wcsncpy_s(data.szTip, text.c_str(), _TRUNCATE);
         const bool success = Shell_NotifyIconW(operation, &data) != FALSE;
-        if (customIcon) DestroyIcon(data.hIcon);
+        if (ownsIcon) DestroyIcon(data.hIcon);
         if (success && operation == NIM_ADD) {
             data.uVersion = NOTIFYICON_VERSION_4;
             trayVersion4_ = Shell_NotifyIconW(NIM_SETVERSION, &data) != FALSE;

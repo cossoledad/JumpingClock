@@ -1,3 +1,4 @@
+#define IDI_JUMPINGCLOCK  1
 #define IDD_SETTINGS  100
 #define IDC_CLOCKS    1000
 #define IDC_ADD       1001
