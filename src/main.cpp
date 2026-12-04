@@ -15,6 +15,7 @@ constexpr wchar_t clockClass[] = L"JumpingClock.Clock";
 constexpr wchar_t popupClass[] = L"JumpingClock.Popup";
 constexpr UINT trayMessage = WM_APP + 4;
 constexpr UINT revealMessage = WM_APP + 5;
+constexpr UINT restoreClockOrderMessage = WM_APP + 7;
 constexpr UINT_PTR minuteTimer = 1;
 constexpr UINT_PTR trayTimer = 3;
 constexpr UINT trayId = 1;
@@ -241,7 +242,7 @@ public:
         UpdateOpacity();
         PositionClock(!position.has_value());
         AddTray();
-        if (LoadFloatingVisible() || !trayAdded_) ShowWindow(window_, SW_SHOWNOACTIVATE);
+        if (LoadFloatingVisible() || !trayAdded_) ShowFloatingClock(true);
         RefreshTime();
         return true;
     }
@@ -293,6 +294,54 @@ private:
             }
         }
         return DefWindowProcW(window, message, wParam, lParam);
+    }
+
+    static void CALLBACK ForegroundChanged(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG,
+                                            DWORD, DWORD) {
+        if (foregroundHookClock_ && foreground &&
+            (GetWindowLongPtrW(foreground, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+            PostMessageW(foregroundHookClock_, restoreClockOrderMessage, 1, 0);
+        }
+    }
+
+    bool ForegroundOverlapsClock() const {
+        const HWND foreground = GetForegroundWindow();
+        if (!foreground || foreground == window_ ||
+            !(GetWindowLongPtrW(foreground, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+        RECT foregroundRect{}, clockRect{}, overlap{};
+        return GetWindowRect(foreground, &foregroundRect) && GetWindowRect(window_, &clockRect) &&
+               IntersectRect(&overlap, &foregroundRect, &clockRect);
+    }
+
+    void RestoreClockOrder() const {
+        if (!IsWindowVisible(window_) || dragging_ || menuOpen_ || previewBaseline_ ||
+            (popup_ && IsWindowVisible(popup_))) return;
+        SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+
+    void StopForegroundHook() {
+        foregroundHookClock_ = nullptr;
+        if (foregroundHook_) {
+            UnhookWinEvent(foregroundHook_);
+            foregroundHook_ = nullptr;
+        }
+    }
+
+    void ShowFloatingClock(bool visible) {
+        ShowWindow(window_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (!visible) {
+            StopForegroundHook();
+            return;
+        }
+        if (!foregroundHook_) {
+            // Out-of-context callbacks are delivered on this window's message-loop thread.
+            foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                                             nullptr, ForegroundChanged, 0, 0,
+                                             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            if (foregroundHook_) foregroundHookClock_ = window_;
+        }
+        RestoreClockOrder();
     }
 
     void PositionClock(bool initial = false, const RECT* suggested = nullptr) {
@@ -438,6 +487,7 @@ private:
 
     void HidePopup() {
         ShowWindow(popup_, SW_HIDE);
+        RestoreClockOrder();
         RefreshTime();
     }
 
@@ -447,7 +497,7 @@ private:
             return;
         }
         if (visible) PositionClock();
-        ShowWindow(window_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        ShowFloatingClock(visible);
         SaveFloatingVisible(visible);
         RefreshTime();
     }
@@ -460,7 +510,7 @@ private:
         GetWindowRect(window_, &previewPosition_);
         previewBaseline_ = &baseline;
         if (!wasVisible) {
-            ShowWindow(window_, SW_SHOWNOACTIVATE);
+            ShowFloatingClock(true);
             RefreshTime();
         }
         const bool saved = EditSettings(instance_, window_, settingsDialog_, baseline, zones_, probe_);
@@ -469,8 +519,10 @@ private:
         probe_.SetTargets(settings_);
         ProbeUpdated();
         if (!wasVisible) {
-            ShowWindow(window_, SW_HIDE);
+            ShowFloatingClock(false);
             RefreshTime();
+        } else {
+            RestoreClockOrder();
         }
     }
 
@@ -517,6 +569,7 @@ private:
             Shell_NotifyIconW(NIM_SETFOCUS, &data);
         }
         DestroyMenu(menu);
+        RestoreClockOrder();
 
         switch (command) {
         case showCommand: SetFloatingVisible(!IsWindowVisible(window_)); break;
@@ -534,6 +587,7 @@ private:
     LRESULT OnMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         if (taskbarCreated_ && message == taskbarCreated_) {
             AddTray();
+            RestoreClockOrder();
             return 0;
         }
         switch (message) {
@@ -544,6 +598,13 @@ private:
             return 1;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_WINDOWPOSCHANGED:
+            if (!(reinterpret_cast<const WINDOWPOS*>(lParam)->flags & SWP_NOZORDER) &&
+                !(GetWindowLongPtrW(window_, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+                // Defer the repair until Windows finishes applying the Z-order change.
+                PostMessageW(window_, restoreClockOrderMessage, 0, 0);
+            }
+            break;
         case WM_LBUTTONDOWN: {
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ClientToScreen(window_, &point);
@@ -581,12 +642,14 @@ private:
             return 0;
         case WM_POWERBROADCAST:
             if (wParam == PBT_APMRESUMEAUTOMATIC) {
+                RestoreClockOrder();
                 RefreshTime();
                 RestartProbe(750);
             }
             return TRUE;
         case WM_TIMER:
             if (wParam == minuteTimer) {
+                RestoreClockOrder();
                 RefreshTime();
             } else if (wParam == probeTimer) {
                 probe_.OnTimer();
@@ -605,6 +668,9 @@ private:
         case previewSettingsMessage:
             if (previewBaseline_) ApplyPreview(*reinterpret_cast<const Settings*>(lParam));
             return 0;
+        case restoreClockOrderMessage:
+            if (!wParam || ForegroundOverlapsClock()) RestoreClockOrder();
+            return 0;
         case trayMessage: {
             const UINT event = LOWORD(lParam);
             if (event == NIN_SELECT || event == NIN_KEYSELECT || (!trayVersion4_ && event == WM_LBUTTONUP)) {
@@ -622,6 +688,7 @@ private:
             if (!settingsDialog_) DestroyWindow(window_);
             return 0;
         case WM_DESTROY:
+            StopForegroundHook();
             KillTimer(window_, minuteTimer);
             KillTimer(window_, probeTimer);
             KillTimer(window_, trayTimer);
@@ -638,6 +705,8 @@ private:
     }
 
     HINSTANCE instance_{};
+    inline static HWND foregroundHookClock_{};
+    HWINEVENTHOOK foregroundHook_{};
     HWND window_{};
     HWND popup_{};
     HWND settingsDialog_{};
