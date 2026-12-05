@@ -35,82 +35,16 @@ jobs:
           path: build/Release/JumpingClock.exe
           if-no-files-found: error
 
-  sign:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: windows-2025
-    environment: release-signing
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - name: Check signing configuration
-        shell: pwsh
-        env:
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
-        run: |
-          $required = @(
-            'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
-            'ARTIFACT_SIGNING_ENDPOINT', 'ARTIFACT_SIGNING_ACCOUNT', 'ARTIFACT_SIGNING_PROFILE'
-          )
-          $missing = $required | Where-Object {
-            [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_))
-          }
-          if ($missing) {
-            throw "Configure these variables in the release-signing environment: $($missing -join ', ')"
-          }
-      - uses: actions/download-artifact@v8
-        with:
-          name: JumpingClock-x64-windows-2022
-          path: dist
-      - name: Sign in to Azure with OIDC
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Sign and timestamp the EXE
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
-        with:
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
-          files: ${{ github.workspace }}\dist\JumpingClock.exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-          exclude-environment-credential: true
-      - name: Verify the signature and timestamp
-        shell: pwsh
-        run: |
-          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
-          $signtool = Get-ChildItem -Path "$sdk\*\x64\signtool.exe" -File |
-            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-          if (!$signtool) { throw "SignTool was not found in $sdk" }
-          & $signtool verify /pa /all /tw /v dist/JumpingClock.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Authenticode signature or timestamp verification failed.' }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: JumpingClock-x64-signed
-          path: dist/JumpingClock.exe
-          if-no-files-found: error
-
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: sign
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: JumpingClock-x64-signed
+          name: JumpingClock-x64-windows-2022
           path: dist
       - name: Publish GitHub release
         env:
